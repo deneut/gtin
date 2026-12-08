@@ -156,5 +156,21 @@ pub(crate) fn compress_upca_to_upce(upca: &[u8]) -> Result<GTIN, GtinError> {
     Ok(GTIN::UpcE(upce))
 }
 
+/// Returns the canonical UPC-E for a UPC-E code.
+///
+/// The zero-suppression patterns overlap, so up to four UPC-E codes expand
+/// to the same UPC-A. GS1 assigns such a UPC-A a single UPC-E, the one from
+/// the first pattern that fits. Expanding the code and compressing the
+/// result again yields that UPC-E, which is the input itself when the input
+/// is already canonical.
+///
+/// The check digit of the result is computed from the expansion, so an
+/// 8-digit input has to pass `validate_upce` first: a wrong check digit is
+/// replaced here, not reported.
+pub(crate) fn canonicalize_upce(upce: &[u8]) -> Result<GTIN, GtinError> {
+    let upca = expand_upce_to_upca(upce)?;
+    compress_upca_to_upce(upca.digits())
+}
+
 #[cfg(test)]
 mod tests;

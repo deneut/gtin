@@ -285,6 +285,64 @@ fn parse_normalizes_expanded_short_formats() {
 }
 
 #[test]
+fn parse_normalizes_non_canonical_upce() {
+    // UPC-A 012000000058 fits all four zero-suppression patterns, so four
+    // UPC-E codes expand to it. GS1 assigns the one from the first pattern,
+    // and every spelling parses to that one.
+    let canonical = GTIN::UpcE([0, 1, 2, 0, 0, 5, 0, 8]);
+    for spelling in ["01200508", "01200538", "01200548", "01200058"] {
+        assert_eq!(GTIN::try_from(spelling), Ok(canonical), "input: {spelling}");
+        assert_eq!(
+            GTIN::parse_upce(spelling),
+            Ok(canonical),
+            "input: {spelling}"
+        );
+    }
+    assert_eq!(GTIN::try_from("012000000058"), Ok(canonical));
+
+    // A canonical UPC-E parses unchanged.
+    assert_eq!(GTIN::try_from("04182635").unwrap().to_string(), "04182635");
+
+    // The check digit is still validated before a code is normalized.
+    assert_eq!(
+        GTIN::parse_upce("01200059"),
+        Err(GtinError::InvalidChecksum)
+    );
+}
+
+#[test]
+fn every_upce_parses_to_the_canonical_code() {
+    for body in 0..1_000_000u32 {
+        let mut digits = [0; 8];
+        let mut rest = body;
+        for digit in digits[1..7].iter_mut().rev() {
+            *digit = (rest % 10) as u8;
+            rest /= 10;
+        }
+        let upca = crate::util::expand_upce_to_upca(&digits[1..7]).unwrap();
+        digits[7] = upca.digits()[11];
+        let input = GTIN::UpcE(digits).to_string();
+
+        // The parsed code identifies the same UPC-A as the input, and it is
+        // the UPC-E that the UPC-A compresses to.
+        let parsed = GTIN::try_from(input.as_str()).unwrap();
+        assert_eq!(parsed.as_upca(), Some(upca), "input: {input}");
+        assert_eq!(upca.as_upce(), Some(parsed), "input: {input}");
+        assert_eq!(GTIN::parse_upce(&input), Ok(parsed), "input: {input}");
+
+        // The 8-digit and 12-digit spellings parse to the same value. The
+        // exception is an expansion that is also a zero-padded EAN-8, where
+        // the EAN-8 interpretation of the 12-digit spelling wins.
+        let from_expansion = GTIN::try_from(upca.to_string().as_str()).unwrap();
+        if upca.as_ean8().is_none() {
+            assert_eq!(from_expansion, parsed, "input: {input}");
+        } else {
+            assert_eq!(from_expansion.format_name(), "EAN-8", "input: {input}");
+        }
+    }
+}
+
+#[test]
 fn len() {
     assert_eq!(GTIN::try_from("071720539774").unwrap().len(), 12);
     assert_eq!(GTIN::try_from("8595701530526").unwrap().len(), 13);
@@ -321,6 +379,30 @@ fn generate_random_gtins_with_random_type() {
 
         assert!(GtinType::ALL.contains(&gtin.gtin_type()));
         assert_eq!(GTIN::try_from(serialized.as_str()).unwrap(), gtin);
+    }
+}
+
+#[test]
+#[cfg(feature = "random")]
+fn random_upce_is_recovered_from_its_expansions() {
+    // More than one UPC-E can expand to the same UPC-A, and an expansion can
+    // also be a zero-padded EAN-8. Parsing an expansion returns one code
+    // only, so a random UPC-E has to be that code: otherwise its 8-digit and
+    // expanded spellings would parse to different values. The seed and the
+    // number of draws are enough to reach both cases if they are not
+    // excluded: about 9% of UPC-E bodies are non-canonical, and about 0.05%
+    // expand to a zero-padded EAN-8.
+    let mut rng = StdRng::seed_from_u64(7);
+
+    for _ in 0..20_000 {
+        let upce = GTIN::random_of_type_with_rng(GtinType::UpcE, &mut rng);
+        let upca = upce.as_upca().unwrap();
+        let ean13 = upce.as_ean13().unwrap();
+
+        assert_eq!(upca.as_upce(), Some(upce), "UPC-E: {upce}");
+        assert_eq!(upca.as_ean8(), None, "UPC-E: {upce}");
+        assert_eq!(GTIN::try_from(upca.to_string().as_str()), Ok(upce));
+        assert_eq!(GTIN::try_from(ean13.to_string().as_str()), Ok(upce));
     }
 }
 

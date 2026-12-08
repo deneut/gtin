@@ -1,5 +1,6 @@
 use crate::util::{
-    compress_upca_to_upce, expand_upce_to_upca, extract_digits, validate_gtin, validate_upce,
+    canonicalize_upce, compress_upca_to_upce, expand_upce_to_upca, extract_digits, validate_gtin,
+    validate_upce,
 };
 
 #[test]
@@ -88,6 +89,30 @@ fn compress_inverts_expand_for_all_upce_bodies() {
             .unwrap_or_else(|e| panic!("Failed to compress expansion of body {n:06}: {e}"));
         let reexpanded = expand_upce_to_upca(upce.digits()).unwrap();
         assert_eq!(reexpanded, upca, "body: {n:06}");
+    }
+}
+
+#[test]
+fn canonicalize_upce_codes() {
+    let cases = vec![
+        // Already canonical.
+        ("04182635", "04182635"),
+        ("07559541", "07559541"),
+        // Manufacturer 75590 ends in 0, so the last-digit-4 pattern applies.
+        ("07559051", "07559541"),
+        // Manufacturer 12000 fits every pattern; the first one applies.
+        ("01200538", "01200508"),
+        ("01200548", "01200508"),
+        ("01200058", "01200508"),
+    ];
+
+    for (upce, expected) in cases {
+        assert_eq!(
+            canonicalize_upce(&extract_digits(upce)).unwrap().digits(),
+            extract_digits(expected),
+            "Failed to match UPC-E: {}",
+            upce
+        );
     }
 }
 

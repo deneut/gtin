@@ -131,6 +131,13 @@ impl TryFrom<&str> for GTIN {
     /// EAN-8 interpretation wins: GS1 reserves the leading-zeros space for
     /// GTIN-8. Use [`GTIN::as_upca`] or [`GTIN::as_ean13`] to expand the
     /// result where a longer form is needed.
+    ///
+    /// An 8-digit UPC-E is normalized as well. The zero-suppression patterns
+    /// overlap, so more than one UPC-E can expand to the same UPC-A, and
+    /// GS1 assigns only the one from the first pattern that fits. Any other
+    /// spelling is returned as that canonical UPC-E: `07559051` parses to
+    /// `07559541`, the same value that their shared expansion
+    /// `075590000051` parses to.
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         let mut digits = util::extract_digits(value);
 
@@ -142,9 +149,10 @@ impl TryFrom<&str> for GTIN {
         // its check digit is the check digit of the expanded UPC-A. Try it
         // before the standard checksum. UPC-E always starts with 0 (number
         // system digit); an 8-digit code that fails UPC-E validation may
-        // still be a valid EAN-8.
+        // still be a valid EAN-8. More than one UPC-E can expand to the same
+        // UPC-A, so return the canonical one.
         if util::validate_upce(&digits) {
-            return Ok(GTIN::UpcE(digits.try_into().unwrap()));
+            return util::canonicalize_upce(&digits);
         }
 
         if !util::validate_gtin(&digits) {
@@ -225,6 +233,11 @@ impl GTIN {
     /// GTIN-14 values avoid the expanded short-format patterns that parsing
     /// normalizes, so all results round-trip through this crate's automatic
     /// format detection as the requested type.
+    ///
+    /// UPC-E values are the canonical zero-suppressed form of their UPC-A
+    /// expansion, and that expansion is never also a zero-padded EAN-8.
+    /// Parsing the [`GTIN::as_upca`] or [`GTIN::as_ean13`] form of a random
+    /// UPC-E therefore returns the same UPC-E.
     #[cfg(feature = "random")]
     pub fn random_of_type(gtin_type: GtinType) -> Self {
         let mut rng = rand::rng();
@@ -250,13 +263,29 @@ impl GTIN {
     /// GTIN-14 values avoid the expanded short-format patterns that parsing
     /// normalizes, so all results round-trip through this crate's automatic
     /// format detection as the requested type.
+    ///
+    /// UPC-E values are the canonical zero-suppressed form of their UPC-A
+    /// expansion, and that expansion is never also a zero-padded EAN-8.
+    /// Parsing the [`GTIN::as_upca`] or [`GTIN::as_ean13`] form of a random
+    /// UPC-E therefore returns the same UPC-E.
     #[cfg(feature = "random")]
     pub fn random_of_type_with_rng<R>(gtin_type: GtinType, rng: &mut R) -> Self
     where
         R: Rng + ?Sized,
     {
         match gtin_type {
-            GtinType::UpcE => GTIN::UpcE(random_upce_digits(rng)),
+            // Several UPC-E codes can expand to the same UPC-A, because the
+            // zero-suppression patterns overlap, and an expansion can also
+            // be a zero-padded EAN-8. Parsing such an expansion returns the
+            // canonical UPC-E or the EAN-8, so keep only the codes that
+            // parsing their expansion gives back.
+            GtinType::UpcE => loop {
+                let gtin = GTIN::UpcE(random_upce_digits(rng));
+                let expanded = gtin.as_upca().expect("a UPC-E always expands to UPC-A");
+                if expanded.as_ean8().is_none() && expanded.as_upce() == Some(gtin) {
+                    break gtin;
+                }
+            },
             GtinType::UpcA => loop {
                 let gtin = GTIN::UpcA(random_gtin_digits(rng, FirstDigit::Any));
                 if gtin.as_upce().is_none() && gtin.as_ean8().is_none() {
@@ -291,6 +320,9 @@ impl GTIN {
     /// The check digit is validated against the expanded UPC-A equivalent,
     /// so the input must be a structurally valid UPC-E (leading number
     /// system digit 0).
+    ///
+    /// A non-canonical UPC-E is returned as the canonical UPC-E for the same
+    /// UPC-A, as it is by [`GTIN::try_from`].
     pub fn parse_upce(input: &str) -> Result<Self, GtinError> {
         let digits = util::extract_digits(input);
         if digits.len() != 8 {
@@ -299,7 +331,7 @@ impl GTIN {
         if !util::validate_upce(&digits) {
             return Err(GtinError::InvalidChecksum);
         }
-        Ok(GTIN::UpcE(digits.try_into().unwrap()))
+        util::canonicalize_upce(&digits)
     }
 
     /// Returns the same identifier in its 14-digit representation.
@@ -359,8 +391,17 @@ impl GTIN {
     /// zeros in the manufacturer and item numbers). Returns `None` for
     /// UPC-A codes that cannot be suppressed and for all other formats.
     ///
-    /// This is the inverse of [`GTIN::as_upca`]: a UPC-E that another system
-    /// stored in its expanded UPC-A form is recovered exactly.
+    /// This is the inverse of [`GTIN::as_upca`] for canonical UPC-E codes: a
+    /// UPC-E that another system stored in its expanded UPC-A form is
+    /// recovered exactly.
+    ///
+    /// The suppression patterns overlap, so some UPC-A codes are the
+    /// expansion of more than one UPC-E: `07559541` and `07559051` both
+    /// expand to `075590000051`. GS1 assigns such a code a single UPC-E, the
+    /// one from the first pattern that fits, and that is the one returned
+    /// here (`07559541`). Parsing returns only canonical UPC-E codes, so a
+    /// non-canonical one can only be built directly from its digits, and it
+    /// does not come back from its own expansion.
     pub fn as_upce(self) -> Option<GTIN> {
         match self {
             GTIN::UpcE(_) => Some(self),

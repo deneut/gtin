@@ -55,7 +55,7 @@ assert_eq!(barcode.country_code(), Some("US"));
 use gtin::GTIN;
 
 let ean8 = GTIN::parse_ean8("52013485").unwrap();
-let upce = GTIN::parse_upce("04182634").unwrap();
+let upce = GTIN::parse_upce("04182635").unwrap();
 ```
 
 ### Short-format normalization
@@ -66,6 +66,12 @@ matching a GS1 zero-suppression pattern is returned as UPC-E, and a code
 whose digits are all zero except the trailing eight is returned as EAN-8.
 When a code qualifies for both, the EAN-8 interpretation wins, since GS1
 reserves the leading-zeros space for GTIN-8.
+
+An 8-digit UPC-E is normalized too. The zero-suppression patterns overlap,
+so more than one UPC-E can expand to the same UPC-A, and GS1 assigns only
+the one from the first pattern that fits. Parsing returns that canonical
+UPC-E for every spelling, so the 8-digit and expanded forms of a code parse
+to the same value.
 
 ```rust
 use gtin::GTIN;
@@ -79,6 +85,10 @@ assert_eq!(upce.to_string(), "04182635");
 let ean8: GTIN = "0000052013485".parse().unwrap();
 assert_eq!(ean8.format_name(), "EAN-8");
 assert_eq!(ean8.to_string(), "52013485");
+
+// A non-canonical UPC-E: it expands to the same UPC-A as 07559541.
+let upce: GTIN = "07559051".parse().unwrap();
+assert_eq!(upce.to_string(), "07559541");
 ```
 
 The conversions are also available directly on constructed values as
@@ -169,7 +179,7 @@ assert_eq!(
 
 | Format  | Digits | Example        |
 |---------|--------|----------------|
-| UPC-E   | 8      | `04182634`     |
+| UPC-E   | 8      | `04182635`     |
 | EAN-8   | 8      | `52013485`     |
 | UPC-A   | 12     | `071720539774` |
 | EAN-13  | 13     | `8595701530526`|
